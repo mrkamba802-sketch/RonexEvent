@@ -1,0 +1,169 @@
+            bossBar.removeAll();
+            bossBar = null;
+        }
+    }
+
+    private void removeGlowEffects() {
+        for (UUID uuid : new HashSet<UUID>(glowedPlayers)) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) player.removePotionEffect(PotionEffectType.GLOWING);
+        }
+        glowedPlayers.clear();
+    }
+
+    private void cancelBuildTask() { cancelTask(buildTask); buildTask = null; }
+    private void cancelTask(BukkitTask task) { if (task != null) task.cancel(); }
+
+    private void retryLater() {
+        long retry = Math.max(1L, plugin.getConfig().getLong("schedule.no-location-retry-minutes", 5L)) * 60000L;
+        nextStartAt = System.currentTimeMillis() + retry;
+        dataStore.setNextStartAt(nextStartAt);
+    }
+
+    private void saveRecovery() {
+        if (eventWorld == null || state == State.IDLE) {
+            deleteRecoveryFile();
+            return;
+        }
+        YamlConfiguration recovery = new YamlConfiguration();
+        recovery.set("world", eventWorld.getName());
+        recovery.set("center-x", centerX);
+        recovery.set("center-z", centerZ);
+        recovery.set("base-y", baseY);
+        recovery.set("region-id", worldGuardRegionId);
+        recovery.set("placed-blocks", serializePositions(placedBlocks));
+        recovery.set("planned-blocks", serializePositions(plannedBlocks));
+        recovery.set("gift-blocks", serializePositions(gifts));
+        try {
+            recovery.save(recoveryFile);
+        } catch (IOException exception) {
+            plugin.getLogger().log(Level.SEVERE, "Не удалось сохранить журнал восстановления ивента.", exception);
+        }
+    }
+
+    private List<String> serializePositions(Set<BlockPos> positions) {
+        List<String> values = new ArrayList<String>(positions.size());
+        for (BlockPos pos : positions) values.add(pos.toString());
+        return values;
+    }
+
+    private void recoverInterruptedEvent() {
+        if (!recoveryFile.exists()) return;
+        YamlConfiguration recovery = YamlConfiguration.loadConfiguration(recoveryFile);
+        String worldName = recovery.getString("world", "");
+        World world = Bukkit.getWorld(worldName);
+        if (world != null) {
+            Set<String> recoveryPositions = new LinkedHashSet<String>();
+            recoveryPositions.addAll(recovery.getStringList("planned-blocks"));
+            recoveryPositions.addAll(recovery.getStringList("placed-blocks"));
+            recoveryPositions.addAll(recovery.getStringList("gift-blocks"));
+            for (String serialized : recoveryPositions) {
+                try {
+                    BlockPos pos = BlockPos.parse(serialized);
+                    world.getBlockAt(pos.x, pos.y, pos.z).setType(Material.AIR, false);
+                } catch (Throwable exception) {
+                    plugin.getLogger().warning("Не удалось восстановить блок из recovery.yml: " + serialized);
+                }
+            }
+            int x = recovery.getInt("center-x");
+            int y = recovery.getInt("base-y");
+            int z = recovery.getInt("center-z");
+            for (Entity entity : world.getNearbyEntities(new Location(world, x, y, z), 100, 50, 100)) {
+                if (entity.getScoreboardTags().contains(BOSS_TAG) || entity.getScoreboardTags().contains(NAMETAG_TAG)) entity.remove();
+            }
+            worldGuard.removeEventRegion(world, recovery.getString("region-id"));
+            plugin.getLogger().info("После перезапуска очищены блоки незавершённого ивента.");
+        } else {
+            plugin.getLogger().warning("Мир из recovery.yml не найден: " + worldName + ". Журнал восстановления удалён.");
+        }
+        deleteRecoveryFile();
+    }
+
+    private void deleteRecoveryFile() {
+        if (recoveryFile.exists() && !recoveryFile.delete()) {
+            plugin.getLogger().warning("Не удалось удалить " + recoveryFile.getName());
+        }
+    }
+
+    public boolean isInsideProtection(Location location) {
+        if (state == State.IDLE || eventWorld == null || location == null || !eventWorld.equals(location.getWorld())) return false;
+        if (!plugin.getConfig().getBoolean("protection.enabled", true)) return false;
+        double radius = Math.max(0.0, plugin.getConfig().getDouble("protection.radius", 50.0));
+        double dx = location.getX() - centerX;
+        double dz = location.getZ() - centerZ;
+        return dx * dx + dz * dz <= radius * radius;
+    }
+
+    public boolean isEventBoss(Entity entity) {
+        return entity != null && bossId != null && entity.getUniqueId().equals(bossId);
+    }
+
+    public boolean isGiftBlock(org.bukkit.block.Block block) {
+        if (state != State.ACTIVE || block == null || eventWorld == null || !eventWorld.equals(block.getWorld())) return false;
+        return gifts.contains(new BlockPos(block.getX(), block.getY(), block.getZ()));
+    }
+
+    public int getScore(UUID uuid) { return scores.containsKey(uuid) ? scores.get(uuid) : 0; }
+    public long getBalance(UUID uuid) { return dataStore.getBalance(uuid); }
+    public boolean isActive() { return state == State.ACTIVE; }
+    public boolean isBuilding() { return state == State.BUILDING; }
+    public State getState() { return state; }
+    public int getTotalSpawned() { return totalSpawned; }
+    public int getActiveGiftCount() { return gifts.size(); }
+    public long getNextStartAt() { return nextStartAt; }
+    public long getTimeLeftSeconds() { return state == State.ACTIVE ? Math.max(0L, (eventEndAt - System.currentTimeMillis()) / 1000L) : 0L; }
+
+    public String getLeaderName() {
+        int max = 0;
+        for (Integer value : scores.values()) if (value != null && value > max) max = value;
+        if (max == 0) return "";
+        List<UUID> leaders = new ArrayList<UUID>();
+        for (Map.Entry<UUID, Integer> entry : scores.entrySet()) if (entry.getValue() != null && entry.getValue() == max) leaders.add(entry.getKey());
+        if (leaders.isEmpty()) return "";
+        Collections.sort(leaders, new Comparator<UUID>() {
+            @Override public int compare(UUID a, UUID b) { return a.toString().compareTo(b.toString()); }
+        });
+        String name = Bukkit.getOfflinePlayer(leaders.get(0)).getName();
+        return name == null ? leaders.get(0).toString() : name;
+    }
+
+    public DataStore getDataStore() { return dataStore; }
+
+    private void broadcastMessage(String key) {
+        String message = plugin.getConfig().getString("messages." + key, "");
+        if (eventWorld != null) {
+            message = message.replace("{world}", eventWorld.getName())
+                    .replace("{x}", String.valueOf(centerX))
+                    .replace("{y}", String.valueOf(baseY))
+                    .replace("{z}", String.valueOf(centerZ));
+        }
+        broadcastPlain(message);
+    }
+
+    private void broadcastPlain(String message) {
+        String full = color(plugin.getConfig().getString("messages.prefix", "") + message);
+        Bukkit.broadcastMessage(full);
+    }
+
+    private void send(Player player, String key, String token1, String value1, String token2, String value2) {
+        String message = plugin.getConfig().getString("messages." + key, "");
+        message = message.replace(token1, value1).replace(token2, value2);
+        player.sendMessage(color(plugin.getConfig().getString("messages.prefix", "") + message));
+    }
+
+    private String color(String input) {
+        return input == null ? "" : input.replace('&', '§');
+    }
+
+    private static final class Site {
+        final int centerX, centerZ, baseY;
+        final int[][] relativeSurfaceHeights;
+        Site(int centerX, int centerZ, int baseY, int[][] relativeSurfaceHeights) {
+            this.centerX = centerX;
+            this.centerZ = centerZ;
+            this.baseY = baseY;
+            this.relativeSurfaceHeights = relativeSurfaceHeights;
+        }
+    }
+
+}
