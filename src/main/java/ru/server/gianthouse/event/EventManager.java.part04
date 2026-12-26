@@ -1,0 +1,200 @@
+            @Override public void run() { updateNametags(); }
+        }, 1L, interval);
+    }
+
+    private void updateNametags() {
+        if (state != State.ACTIVE || !plugin.getConfig().getBoolean("nametag.enabled", true)) {
+            removeNametags();
+            return;
+        }
+        Set<UUID> present = new HashSet<UUID>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!player.getWorld().equals(eventWorld)) continue;
+            UUID uuid = player.getUniqueId();
+            present.add(uuid);
+            ArmorStand stand = nametags.get(uuid);
+            if (stand == null || !stand.isValid() || stand.isDead()) {
+                stand = spawnNametag(player);
+                if (stand == null) continue;
+                nametags.put(uuid, stand);
+            }
+            double offset = plugin.getConfig().getDouble("nametag.offset-y", 2.65);
+            Location target = player.getLocation().clone().add(0.0, offset, 0.0);
+            if (stand.getLocation().distanceSquared(target) > 0.04) stand.teleport(target);
+            String format = plugin.getConfig().getString("nametag.format", "&e🎁 {gifts}");
+            if (format == null) format = "&e{gifts}";
+            String display = format.replace("{player}", player.getName())
+                    .replace("{gifts}", String.valueOf(getScore(uuid)));
+            display = color(display);
+            if (!display.equals(stand.getCustomName())) stand.setCustomName(display);
+        }
+        for (UUID uuid : new HashSet<UUID>(nametags.keySet())) {
+            if (!present.contains(uuid)) removeNametag(uuid);
+        }
+    }
+
+    private ArmorStand spawnNametag(Player player) {
+        try {
+            double offset = plugin.getConfig().getDouble("nametag.offset-y", 2.65);
+            Location location = player.getLocation().clone().add(0.0, offset, 0.0);
+            Entity entity = eventWorld.spawnEntity(location, EntityType.ARMOR_STAND);
+            if (!(entity instanceof ArmorStand)) {
+                entity.remove();
+                return null;
+            }
+            ArmorStand stand = (ArmorStand) entity;
+            stand.setVisible(false);
+            stand.setMarker(true);
+            stand.setGravity(false);
+            stand.setBasePlate(false);
+            stand.setArms(false);
+            stand.setInvulnerable(true);
+            stand.setCustomNameVisible(true);
+            stand.addScoreboardTag(NAMETAG_TAG);
+            return stand;
+        } catch (Throwable throwable) {
+            plugin.getLogger().fine("Не удалось создать счётчик над игроком: " + throwable.getMessage());
+            return null;
+        }
+    }
+
+    public void removePlayerNametag(UUID uuid) {
+        removeNametag(uuid);
+    }
+
+    private void removeNametag(UUID uuid) {
+        ArmorStand stand = nametags.remove(uuid);
+        if (stand != null && stand.isValid()) stand.remove();
+    }
+
+    private void removeNametags() {
+        for (ArmorStand stand : new ArrayList<ArmorStand>(nametags.values())) {
+            if (stand != null && stand.isValid()) stand.remove();
+        }
+        nametags.clear();
+    }
+
+    public boolean isRegionSelectionInProtection(Player player) {
+        if (state == State.IDLE || eventWorld == null || player == null) return false;
+        return worldGuard.selectionIntersectsEvent(player, eventWorld, centerX, centerZ,
+                Math.max(0.0, plugin.getConfig().getDouble("protection.radius", 50.0)));
+    }
+
+    public void handleEntityDeath(EntityDeathEvent event) {
+        if (bossId == null || !event.getEntity().getUniqueId().equals(bossId)) return;
+        if (plugin.getConfig().getBoolean("boss.no-drops", true)) {
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+        }
+        if (bossBar != null) bossBar.setProgress(0.0);
+        boss = null;
+        bossId = null;
+    }
+
+    public void endEvent(boolean announce) {
+        if (state == State.IDLE) return;
+        cancelBuildTask();
+        cancelTask(giftTask); giftTask = null;
+        cancelTask(glowTask); glowTask = null;
+        cancelTask(bossBarTask); bossBarTask = null;
+        cancelTask(nametagTask); nametagTask = null;
+        removeNametags();
+        removeBoss();
+        removeGlowEffects();
+        worldGuard.removeEventRegion(eventWorld, worldGuardRegionId);
+        worldGuardRegionId = null;
+
+        clearGiftBlocks();
+        if (plugin.getConfig().getBoolean("structure.clear-on-end", true)) clearPlacedBlocks();
+        else placedBlocks.clear();
+        gifts.clear();
+        plannedBlocks.clear();
+        scores.clear();
+        totalSpawned = 0;
+        state = State.IDLE;
+        eventEndAt = 0L;
+        eventStartAt = 0L;
+        saveRecovery();
+        deleteRecoveryFile();
+        if (announce) broadcastMessage("event-end");
+        if (nextStartAt <= System.currentTimeMillis()) {
+            long interval = Math.max(60000L, (long) (plugin.getConfig().getDouble("schedule.interval-hours", 12.0) * 3600000.0));
+            nextStartAt = System.currentTimeMillis() + interval;
+            dataStore.setNextStartAt(nextStartAt);
+        }
+        eventWorld = null;
+        plugin.getLogger().info("Ивент «Дом Великана» завершён.");
+    }
+
+    public void reloadSettings() {
+        if (state == State.ACTIVE) {
+            cancelTask(giftTask); giftTask = null;
+            cancelTask(glowTask); glowTask = null;
+            cancelTask(bossBarTask); bossBarTask = null;
+            cancelTask(nametagTask); nametagTask = null;
+            startGiftTask();
+            startGlowTask();
+            startBossBarTask();
+            if (plugin.getConfig().getBoolean("nametag.enabled", true)) startNametagTask();
+            else removeNametags();
+            if (plugin.getConfig().getBoolean("leader-glow.enabled", true)) updateLeaderGlow();
+            else removeGlowEffects();
+        }
+    }
+
+    public void shutdown() {
+        cancelTask(tickerTask); tickerTask = null;
+        if (state != State.IDLE) {
+            cancelBuildTask();
+            cancelTask(giftTask);
+            cancelTask(glowTask);
+            cancelTask(bossBarTask);
+            cancelTask(nametagTask);
+            removeNametags();
+            removeBoss();
+            removeGlowEffects();
+            worldGuard.removeEventRegion(eventWorld, worldGuardRegionId);
+            clearGiftBlocks();
+            if (plugin.getConfig().getBoolean("structure.clear-on-end", true)) clearPlacedBlocks();
+            state = State.IDLE;
+            gifts.clear();
+            plannedBlocks.clear();
+            scores.clear();
+            deleteRecoveryFile();
+        }
+        dataStore.save();
+    }
+
+    private void clearGiftBlocks() {
+        if (eventWorld == null) return;
+        for (BlockPos pos : new ArrayList<BlockPos>(gifts)) {
+            try {
+                eventWorld.getBlockAt(pos.x, pos.y, pos.z).setType(Material.AIR, false);
+            } catch (Throwable exception) {
+                plugin.getLogger().log(Level.WARNING, "Не удалось убрать подарок " + pos, exception);
+            }
+            placedBlocks.remove(pos);
+        }
+        gifts.clear();
+    }
+
+    private void clearPlacedBlocks() {
+        if (eventWorld == null) return;
+        for (BlockPos pos : new ArrayList<BlockPos>(placedBlocks)) {
+            try {
+                eventWorld.getBlockAt(pos.x, pos.y, pos.z).setType(Material.AIR, false);
+            } catch (Throwable exception) {
+                plugin.getLogger().log(Level.WARNING, "Не удалось очистить блок ивента " + pos, exception);
+            }
+        }
+        placedBlocks.clear();
+        plannedBlocks.clear();
+    }
+
+    private void removeBoss() {
+        if (boss != null && plugin.getConfig().getBoolean("boss.remove-on-event-end", true)) {
+            try { boss.remove(); } catch (Throwable ignored) { }
+        }
+        boss = null;
+        bossId = null;
+        if (bossBar != null) {
