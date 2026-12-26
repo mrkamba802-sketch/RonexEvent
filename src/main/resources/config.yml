@@ -1,0 +1,109 @@
+# RonexEvent — Дом Великана
+messages:
+  prefix: '&6&lДом Великана &8» &r'
+  event-start: '&aДом Великана появился! Собирайте подарки!'
+  event-end: '&cИвент «Дом Великана» завершён. Спасибо за участие!'
+  build-failed: '&cНе удалось найти свободное место для Дома Великана.'
+  gift-found: '&aВы подобрали подарок! Собрано: &e{count}&a. Баланс: &6{balance}'
+  no-permission: '&cНедостаточно прав.'
+  region-claim-denied: '&cВ радиусе Дома Великана нельзя изменять регионы WorldGuard.'
+  player-only: '&cКоманда доступна только игроку.'
+  balance: '&aВаш баланс: &6{balance} подарков&a.'
+  balance-other: '&aБаланс игрока &e{player}&a: &6{balance} подарков&a.'
+  command-usage: '&eИспользование: /re <start|stop|reload|info|balance|give|take|set>'
+  event-not-running: '&cСейчас ивент не активен.'
+  event-running: '&aИвент активен. Осталось: &e{time}&a. Подарков создано: &e{spawned}&a.'
+  event-started-by-admin: '&aИвент запущен.'
+  event-stopped-by-admin: '&cИвент остановлен.'
+  already-running: '&cИвент уже запущен или дом строится.'
+  amount-invalid: '&cУкажите корректное положительное число.'
+  player-not-found: '&cИгрок не найден.'
+  balance-updated: '&aБаланс игрока &e{player}&a обновлён: &6{balance}&a.'
+  not-enough-balance: '&cНедостаточно подарков.'
+  reload: '&aКонфигурация перезагружена.'
+  no-gifts-left: '&7Все подарки этого ивента уже подобраны.'
+
+schedule:
+  enabled: true
+  interval-hours: 12.0
+  duration-minutes: 30
+  first-start-delay-minutes: 5
+  start-immediately-on-first-enable: false
+  no-location-retry-minutes: 5
+
+auto-placement:
+  world: ''
+  search-radius: 650
+  min-distance-from-world-spawn: 120
+  min-distance-from-players: 100
+  attempts: 100
+  max-ground-difference: 3
+  blocks-per-tick: 550
+  avoid-worldguard-regions: true
+
+structure:
+  enabled: true
+  width: 41
+  depth: 31
+  height: 18
+  clear-on-end: true
+  floor-material: OAK_PLANKS
+  wall-yellow-material: YELLOW_TERRACOTTA
+  wall-white-material: WHITE_TERRACOTTA
+  ceiling-material: DARK_OAK_PLANKS
+
+gifts:
+  max-total-per-event: 90
+  initial-count: 4
+  interval-seconds: 18
+  gifts-per-interval: 1
+  max-active-at-once: 12
+  location-attempts: 100
+  display-block: BARREL
+  pickup-message: true
+  save-balance-after-each-pickup: true
+
+currency:
+  singular: 'подарок'
+  plural: 'подарков'
+
+leader-glow:
+  enabled: true
+  update-interval-ticks: 20
+  require-positive-score: true
+
+nametag:
+  enabled: true
+  update-interval-ticks: 5
+  offset-y: 2.65
+  format: '&e✦ {gifts} подарков'
+
+boss:
+  enabled: true
+  entity-type: RAVAGER
+  name: '&c&lВеликан'
+  health: 300.0
+  attack-damage: -1.0
+  movement-speed: -1.0
+  follow-range: -1.0
+  knockback-resistance: -1.0
+  offset-x: 0.5
+  offset-y: 2.0
+  offset-z: -5.5
+  remove-on-event-end: true
+  no-drops: true
+  boss-bar: true
+
+protection:
+  enabled: true
+  radius: 50.0
+  block-break: true
+  block-place: true
+  deny-chorus-fruit: true
+  worldguard-region:
+    enabled: true
+    priority: 2147483647
+    pvp: true
+
+placeholders:
+  inactive-value: ''
