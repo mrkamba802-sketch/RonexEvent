@@ -1,0 +1,19 @@
+name: RonexEvent
+version: 1.0.0
+main: ru.server.gianthouse.GiantHousePlugin
+author: Its_Ronex
+description: Автоматический ивент «Дом Великана» с подарками и валютой.
+api-version: '1.16'
+softdepend: [WorldGuard, PlaceholderAPI]
+commands:
+  ronexevent:
+    description: Управление ивентом «Дом Великана» и валютой подарков.
+    usage: /re <start|stop|reload|info|balance|give|take|set>
+    aliases: [re, gh, gianthouse]
+permissions:
+  ronexevent.admin:
+    description: Управление ивентом и валютой.
+    default: op
+  ronexevent.balance:
+    description: Просмотр баланса подарков.
+    default: true
