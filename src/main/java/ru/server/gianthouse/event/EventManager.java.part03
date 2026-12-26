@@ -1,0 +1,200 @@
+                gifts.add(pos);
+                placedBlocks.add(pos);
+                totalSpawned++;
+                spawned++;
+                found = true;
+                saveRecovery();
+                break;
+            }
+            if (!found) break;
+        }
+        if (spawned == 0 && totalSpawned < maximum && gifts.size() < maxActive) {
+            plugin.getLogger().fine("Не удалось найти свободное место для очередного подарка.");
+        }
+    }
+
+    private void startGiftTask() {
+        long seconds = Math.max(1L, plugin.getConfig().getLong("gifts.interval-seconds", 18L));
+        giftTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            @Override public void run() {
+                if (state != State.ACTIVE) return;
+                int amount = Math.max(1, plugin.getConfig().getInt("gifts.gifts-per-interval", 1));
+                spawnGifts(amount);
+            }
+        }, seconds * 20L, seconds * 20L);
+    }
+
+    public boolean handleGiftPickup(Player player, org.bukkit.block.Block block) {
+        if (state != State.ACTIVE || block == null || eventWorld == null || !block.getWorld().equals(eventWorld)) return false;
+        BlockPos pos = new BlockPos(block.getX(), block.getY(), block.getZ());
+        if (!gifts.remove(pos)) return false;
+        block.setType(Material.AIR, false);
+        placedBlocks.remove(pos);
+        int count = scores.containsKey(player.getUniqueId()) ? scores.get(player.getUniqueId()) + 1 : 1;
+        scores.put(player.getUniqueId(), count);
+        long balance = dataStore.addBalance(player.getUniqueId(), 1L);
+        if (plugin.getConfig().getBoolean("gifts.pickup-message", true)) {
+            send(player, "gift-found", "{count}", String.valueOf(count), "{balance}", String.valueOf(balance));
+        }
+        saveRecovery();
+        updateLeaderGlow();
+        if (gifts.isEmpty() && totalSpawned >= plugin.getConfig().getInt("gifts.max-total-per-event", 90)) {
+            broadcastPlain("&7Все подарки этого ивента уже подобраны. Больше они не появятся.");
+        }
+        return true;
+    }
+
+    private void spawnBoss() {
+        if (!plugin.getConfig().getBoolean("boss.enabled", true) || eventWorld == null) return;
+        String typeName = plugin.getConfig().getString("boss.entity-type", "RAVAGER");
+        EntityType type;
+        try { type = EntityType.valueOf(typeName.toUpperCase()); }
+        catch (Exception ignored) { type = EntityType.RAVAGER; }
+        try {
+            double x = centerX + plugin.getConfig().getDouble("boss.offset-x", 0.5);
+            double y = baseY + plugin.getConfig().getDouble("boss.offset-y", 2.0);
+            double z = centerZ + plugin.getConfig().getDouble("boss.offset-z", -5.5);
+            Entity entity = eventWorld.spawnEntity(new Location(eventWorld, x, y, z), type);
+            if (!(entity instanceof LivingEntity)) {
+                entity.remove();
+                plugin.getLogger().warning("boss.entity-type должен быть живой сущностью. Босс не создан.");
+                return;
+            }
+            boss = (LivingEntity) entity;
+            bossId = boss.getUniqueId();
+            boss.addScoreboardTag(BOSS_TAG);
+            boss.setCustomName(color(plugin.getConfig().getString("boss.name", "&c&lВеликан")));
+            boss.setCustomNameVisible(true);
+            try { LivingEntity.class.getMethod("setRemoveWhenFarAway", boolean.class).invoke(boss, false); } catch (Throwable ignored) { }
+            double maxHealth = Math.max(1.0, plugin.getConfig().getDouble("boss.health", 300.0));
+            setAttributeBaseValue(boss, maxHealth, "GENERIC_MAX_HEALTH", "MAX_HEALTH");
+            setOptionalBossAttribute(boss, "boss.attack-damage", "GENERIC_ATTACK_DAMAGE", "ATTACK_DAMAGE");
+            setOptionalBossAttribute(boss, "boss.movement-speed", "GENERIC_MOVEMENT_SPEED", "MOVEMENT_SPEED");
+            setOptionalBossAttribute(boss, "boss.follow-range", "GENERIC_FOLLOW_RANGE", "FOLLOW_RANGE");
+            setOptionalBossAttribute(boss, "boss.knockback-resistance", "GENERIC_KNOCKBACK_RESISTANCE", "KNOCKBACK_RESISTANCE");
+            boss.setHealth(Math.min(maxHealth, getMaxHealth(boss)));
+            if (plugin.getConfig().getBoolean("boss.boss-bar", true)) {
+                bossBar = Bukkit.createBossBar(boss.getCustomName(), BarColor.RED, BarStyle.SOLID);
+                for (Player player : eventWorld.getPlayers()) bossBar.addPlayer(player);
+            }
+        } catch (Throwable exception) {
+            plugin.getLogger().log(Level.WARNING, "Не удалось создать босса Дома Великана.", exception);
+        }
+    }
+
+    private void setAttributeBaseValue(LivingEntity entity, double value, String... attributeNames) {
+        try {
+            Class<?> attributeClass = Class.forName("org.bukkit.attribute.Attribute");
+            Object attribute = enumValue(attributeClass, attributeNames);
+            Method getAttribute = LivingEntity.class.getMethod("getAttribute", attributeClass);
+            Object instance = getAttribute.invoke(entity, attribute);
+            if (instance != null) {
+                Class<?> attributeInstanceClass = Class.forName("org.bukkit.attribute.AttributeInstance");
+                attributeInstanceClass.getMethod("setBaseValue", double.class).invoke(instance, value);
+            }
+        } catch (Throwable exception) {
+            plugin.getLogger().fine("Не удалось изменить атрибут босса " + attributeNames[0] + ": " + exception.getMessage());
+        }
+    }
+
+    private void setOptionalBossAttribute(LivingEntity entity, String path, String... attributeNames) {
+        double value = plugin.getConfig().getDouble(path, -1.0);
+        if (value >= 0.0) setAttributeBaseValue(entity, value, attributeNames);
+    }
+
+    private double getMaxHealth(LivingEntity entity) {
+        try {
+            Method method = LivingEntity.class.getMethod("getMaxHealth");
+            Object value = method.invoke(entity);
+            if (value instanceof Number) return ((Number) value).doubleValue();
+        } catch (Throwable ignored) { }
+        try {
+            Class<?> attributeClass = Class.forName("org.bukkit.attribute.Attribute");
+            Object attribute = enumValue(attributeClass, "GENERIC_MAX_HEALTH", "MAX_HEALTH");
+            Object instance = LivingEntity.class.getMethod("getAttribute", attributeClass).invoke(entity, attribute);
+            Class<?> attributeInstanceClass = Class.forName("org.bukkit.attribute.AttributeInstance");
+            Object value = attributeInstanceClass.getMethod("getBaseValue").invoke(instance);
+            if (value instanceof Number) return ((Number) value).doubleValue();
+        } catch (Throwable ignored) { }
+        return plugin.getConfig().getDouble("boss.health", 300.0);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Object enumValue(Class<?> enumClass, String... names) {
+        for (String name : names) {
+            // In older Bukkit APIs Attribute is an enum; in newer Paper it is an
+            // OldEnum/registry interface with public constants. Field lookup works in both.
+            try { return enumClass.getField(name).get(null); }
+            catch (Throwable ignored) { }
+            try { return Enum.valueOf((Class<? extends Enum>) enumClass, name); }
+            catch (Throwable ignored) { }
+        }
+        throw new IllegalArgumentException("No compatible value in " + enumClass.getName());
+    }
+
+    private void startGlowTask() {
+        if (!plugin.getConfig().getBoolean("leader-glow.enabled", true)) return;
+        long interval = Math.max(10L, plugin.getConfig().getLong("leader-glow.update-interval-ticks", 20L));
+        glowTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            @Override public void run() { updateLeaderGlow(); }
+        }, interval, interval);
+    }
+
+    private void updateLeaderGlow() {
+        if (state != State.ACTIVE || !plugin.getConfig().getBoolean("leader-glow.enabled", true)) return;
+        int max = 0;
+        for (Integer score : scores.values()) if (score != null && score > max) max = score;
+        boolean requirePositive = plugin.getConfig().getBoolean("leader-glow.require-positive-score", true);
+        Set<UUID> leaders = new HashSet<UUID>();
+        if (!requirePositive || max > 0) {
+            for (Map.Entry<UUID, Integer> entry : scores.entrySet()) {
+                if (entry.getValue() != null && entry.getValue() == max) leaders.add(entry.getKey());
+            }
+        }
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            UUID uuid = player.getUniqueId();
+            boolean shouldGlow = player.getWorld().equals(eventWorld) && leaders.contains(uuid);
+            if (shouldGlow) {
+                if (!glowedPlayers.contains(uuid) && !player.hasPotionEffect(PotionEffectType.GLOWING)) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING,
+                            (int) Math.min(Integer.MAX_VALUE, intervalDurationTicks() * 3L), 0, false, false, false), true);
+                    glowedPlayers.add(uuid);
+                } else if (glowedPlayers.contains(uuid)) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING,
+                            (int) Math.min(Integer.MAX_VALUE, intervalDurationTicks() * 3L), 0, false, false, false), true);
+                }
+            } else if (glowedPlayers.remove(uuid)) {
+                player.removePotionEffect(PotionEffectType.GLOWING);
+            }
+        }
+    }
+
+    private long intervalDurationTicks() {
+        return Math.max(40L, plugin.getConfig().getLong("leader-glow.update-interval-ticks", 20L) * 3L + 20L);
+    }
+
+    private void startBossBarTask() {
+        if (bossBar == null) return;
+        bossBarTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            @Override public void run() { updateBossBar(); }
+        }, 20L, 20L);
+    }
+
+    private void updateBossBar() {
+        if (bossBar == null) return;
+        if (boss == null || !boss.isValid() || boss.isDead()) {
+            bossBar.setProgress(0.0);
+            return;
+        }
+        double max = Math.max(1.0, getMaxHealth(boss));
+        bossBar.setProgress(Math.max(0.0, Math.min(1.0, boss.getHealth() / max)));
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (player.getWorld().equals(eventWorld)) bossBar.addPlayer(player);
+            else bossBar.removePlayer(player);
+        }
+    }
+
+    private void startNametagTask() {
+        if (!plugin.getConfig().getBoolean("nametag.enabled", true)) return;
+        long interval = Math.max(2L, plugin.getConfig().getLong("nametag.update-interval-ticks", 5L));
+        nametagTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
