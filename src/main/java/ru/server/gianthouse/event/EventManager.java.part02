@@ -1,0 +1,200 @@
+        eventEndAt = System.currentTimeMillis() + duration;
+        long interval = Math.max(60000L, (long) (plugin.getConfig().getDouble("schedule.interval-hours", 12.0) * 3600000.0));
+        nextStartAt = eventStartAt + interval;
+        if (nextStartAt <= System.currentTimeMillis()) nextStartAt = System.currentTimeMillis() + interval;
+        dataStore.setNextStartAt(nextStartAt);
+        broadcastMessage("event-start");
+        spawnBoss();
+        spawnGifts(Math.max(0, plugin.getConfig().getInt("gifts.initial-count", 4)));
+        startGiftTask();
+        startGlowTask();
+        startBossBarTask();
+        startNametagTask();
+        saveRecovery();
+        plugin.getLogger().info("Дом Великана построен: " + eventWorld.getName() + " " + centerX + " " + baseY + " " + centerZ);
+    }
+
+    private World selectWorld() {
+        String configured = plugin.getConfig().getString("auto-placement.world", "");
+        if (configured != null && !configured.trim().isEmpty()) {
+            World world = Bukkit.getWorld(configured.trim());
+            if (world != null) return world;
+        }
+        for (World world : Bukkit.getWorlds()) {
+            if (world.getEnvironment() == World.Environment.NORMAL) return world;
+        }
+        return Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0);
+    }
+
+    private Site findSite(World world, HouseBuilder builder) {
+        Location spawn = world.getSpawnLocation();
+        int configuredRadius = Math.max(50, plugin.getConfig().getInt("auto-placement.search-radius", 650));
+        double borderLimit = world.getWorldBorder().getSize() / 2.0 - Math.max(builder.getWidth(), builder.getDepth()) / 2.0 - 8.0;
+        int radius = borderLimit >= 50.0 ? Math.min(configuredRadius, (int) borderLimit) : configuredRadius;
+        int minSpawnDistance = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-world-spawn", 120));
+        if (minSpawnDistance >= radius) minSpawnDistance = Math.max(0, radius / 3);
+        int minPlayerDistance = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-players", 100));
+        int attempts = Math.max(10, plugin.getConfig().getInt("auto-placement.attempts", 180));
+        int maxDifference = Math.max(0, plugin.getConfig().getInt("auto-placement.max-ground-difference", 3));
+        int halfW = builder.getWidth() / 2;
+        int halfD = builder.getDepth() / 2;
+
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            double angle = random.nextDouble() * Math.PI * 2.0;
+            double distance = minSpawnDistance + random.nextDouble() * Math.max(1, radius - minSpawnDistance);
+            int candidateX = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * distance);
+            int candidateZ = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * distance);
+            if (!insideWorldBorder(world, candidateX, candidateZ, halfW + 4, halfD + 4)) continue;
+            if (tooCloseToPlayers(world, candidateX, candidateZ, minPlayerDistance)) continue;
+            if (worldGuard.isInsideExistingRegion(world, candidateX, Math.max(1, world.getHighestBlockYAt(candidateX, candidateZ)), candidateZ)) continue;
+
+            int[][] surface = new int[builder.getWidth()][builder.getDepth()];
+            int minY = Integer.MAX_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            boolean valid = true;
+            for (int dx = -halfW; dx <= halfW && valid; dx++) {
+                for (int dz = -halfD; dz <= halfD; dz++) {
+                    int x = candidateX + dx;
+                    int z = candidateZ + dz;
+                    int surfaceY = findSolidSurface(world, x, z);
+                    if (surfaceY == Integer.MIN_VALUE) { valid = false; break; }
+                    surface[dx + halfW][dz + halfD] = surfaceY;
+                    minY = Math.min(minY, surfaceY);
+                    maxY = Math.max(maxY, surfaceY);
+                }
+            }
+            if (!valid || maxY - minY > maxDifference) continue;
+            int base = maxY + 1;
+            if (base + builder.getHeight() >= world.getMaxHeight() - 2 || base < 2) continue;
+
+            // A clear room volume is mandatory; the generator never removes terrain or player builds.
+            for (int dx = -halfW; dx <= halfW && valid; dx++) {
+                for (int dz = -halfD; dz <= halfD && valid; dz++) {
+                    for (int y = base; y < base + builder.getHeight(); y++) {
+                        if (!world.getBlockAt(candidateX + dx, y, candidateZ + dz).getType().isAir()) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!valid) continue;
+            int[][] regionSamples = new int[][] {
+                    {0, 0}, {-halfW, -halfD}, {-halfW, halfD}, {halfW, -halfD}, {halfW, halfD},
+                    {0, -halfD}, {0, halfD}, {-halfW, 0}, {halfW, 0}
+            };
+            boolean overlapsRegion = false;
+            for (int[] sample : regionSamples) {
+                if (worldGuard.isInsideExistingRegion(world, candidateX + sample[0], base, candidateZ + sample[1])) {
+                    overlapsRegion = true;
+                    break;
+                }
+            }
+            if (overlapsRegion) continue;
+
+            // Outer decorative beams extend one block beyond the nominal footprint.
+            for (int dx = -halfW - 1; dx <= halfW + 1 && valid; dx++) {
+                for (int dz = -halfD - 1; dz <= halfD + 1 && valid; dz++) {
+                    if (Math.abs(dx) <= halfW && Math.abs(dz) <= halfD) continue;
+                    for (int y = base; y < base + builder.getHeight(); y++) {
+                        if (!world.getBlockAt(candidateX + dx, y, candidateZ + dz).getType().isAir()) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!valid) continue;
+
+            // The entrance staircase extends two blocks beyond the front wall.
+            for (int dx = -2; dx <= 2 && valid; dx++) {
+                if (!world.getBlockAt(candidateX + dx, base, candidateZ + halfD + 1).getType().isAir()
+                        || !world.getBlockAt(candidateX + dx, base + 1, candidateZ + halfD + 2).getType().isAir()) {
+                    valid = false;
+                }
+            }
+            if (!valid) continue;
+
+            // A framed picture and the clock project two blocks beyond the rear wall.
+            if (!world.getBlockAt(candidateX, base + 10, candidateZ - halfD - 2).getType().isAir()
+                    || !world.getBlockAt(candidateX + 10, base + 12, candidateZ - halfD - 2).getType().isAir()) continue;
+
+            // Check the four support columns below the deck before allowing the builder to use them.
+            int[] supportX = {-halfW + 1, halfW - 1};
+            int[] supportZ = {-halfD + 1, halfD - 1};
+            for (int sx : supportX) {
+                for (int sz : supportZ) {
+                    int surfaceY = surface[sx + halfW][sz + halfD];
+                    for (int y = surfaceY + 1; y < base; y++) {
+                        if (!world.getBlockAt(candidateX + sx, y, candidateZ + sz).getType().isAir()) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!valid) continue;
+
+            int[][] relative = new int[builder.getWidth()][builder.getDepth()];
+            for (int x = 0; x < builder.getWidth(); x++) {
+                for (int z = 0; z < builder.getDepth(); z++) relative[x][z] = surface[x][z] - base;
+            }
+            return new Site(candidateX, candidateZ, base, relative);
+        }
+        return null;
+    }
+
+    private int findSolidSurface(World world, int x, int z) {
+        int y = world.getHighestBlockYAt(x, z);
+        y = Math.min(y, world.getMaxHeight() - 1);
+        for (; y > 0; y--) {
+            Material type = world.getBlockAt(x, y, z).getType();
+            if (type.isSolid() && !type.isAir()) return y;
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private boolean insideWorldBorder(World world, int x, int z, int xMargin, int zMargin) {
+        org.bukkit.WorldBorder border = world.getWorldBorder();
+        Location min = new Location(world, x - xMargin + 0.5, world.getSpawnLocation().getY(), z - zMargin + 0.5);
+        Location max = new Location(world, x + xMargin + 0.5, world.getSpawnLocation().getY(), z + zMargin + 0.5);
+        return border.isInside(min) && border.isInside(max);
+    }
+
+    private boolean tooCloseToPlayers(World world, int x, int z, int minimumDistance) {
+        if (minimumDistance <= 0) return false;
+        double minSquared = (double) minimumDistance * minimumDistance;
+        for (Player player : world.getPlayers()) {
+            double dx = player.getLocation().getX() - x;
+            double dz = player.getLocation().getZ() - z;
+            if (dx * dx + dz * dz < minSquared) return true;
+        }
+        return false;
+    }
+
+    private void spawnGifts(int requested) {
+        if (state != State.ACTIVE || eventWorld == null) return;
+        int maximum = Math.max(0, plugin.getConfig().getInt("gifts.max-total-per-event", 90));
+        int maxActive = Math.max(1, plugin.getConfig().getInt("gifts.max-active-at-once", 12));
+        int attempts = Math.max(10, plugin.getConfig().getInt("gifts.location-attempts", 100));
+        int halfW = width / 2;
+        int halfD = depth / 2;
+        Material giftMaterial = Material.matchMaterial(plugin.getConfig().getString("gifts.display-block", "BARREL"));
+        if (giftMaterial == null || !giftMaterial.isBlock() || giftMaterial.isAir()) giftMaterial = Material.BARREL;
+
+        int spawned = 0;
+        while (spawned < requested && totalSpawned < maximum && gifts.size() < maxActive) {
+            boolean found = false;
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                int x = centerX + random.nextInt(Math.max(1, width - 12)) - (halfW - 6);
+                int z = centerZ + random.nextInt(Math.max(1, depth - 12)) - (halfD - 6);
+                int y = baseY + 2;
+                BlockPos pos = new BlockPos(x, y, z);
+                if (gifts.contains(pos)) continue;
+                Material atGift = eventWorld.getBlockAt(x, y, z).getType();
+                Material below = eventWorld.getBlockAt(x, y - 1, z).getType();
+                Material belowFloor = eventWorld.getBlockAt(x, y - 2, z).getType();
+                if (!atGift.isAir() || !(below == Material.RED_CARPET || below == Material.WHITE_CARPET)
+                        || !belowFloor.isSolid()) continue;
+                if (!eventWorld.getBlockAt(x, y + 1, z).getType().isAir()) continue;
+                eventWorld.getBlockAt(x, y, z).setType(giftMaterial, false);
