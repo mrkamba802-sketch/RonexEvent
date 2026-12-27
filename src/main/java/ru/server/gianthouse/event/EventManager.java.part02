@@ -163,12 +163,32 @@
             }
             if (!terrainValid) continue;
 
-            Map<BlockPos, Material> plan = builder.build(relative);
+            // First perform a cheap headroom pass. In forested areas this
+            // rejects obstructed candidates before the comparatively costly
+            // complete structure plan is materialized and checked.
             boolean blocked = false;
+            for (int gx = 0; gx <= 8 && !blocked; gx++) {
+                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 8.0D));
+                for (int gz = 0; gz <= 8 && !blocked; gz++) {
+                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 8.0D));
+                    for (int gy = 1; gy < builder.getHeight() - 1; gy += 3) {
+                        org.bukkit.block.Block block = world.getBlockAt(candidateX + dx, base + gy, candidateZ + dz);
+                        if (!block.getType().isAir() && !block.isPassable()) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (blocked) {
+                blockedRejected++;
+                continue;
+            }
 
-            // Check every block the structure will place, but not every empty
-            // voxel in the house's bounding box. This is both faster and safer:
-            // unrelated air space is not treated as an obstruction.
+            Map<BlockPos, Material> plan = builder.build(relative);
+
+            // Validate every exact placement before returning the candidate.
+            // Solid blocks are never overwritten; passable plants may be replaced.
             for (Map.Entry<BlockPos, Material> placement : plan.entrySet()) {
                 BlockPos rel = placement.getKey();
                 int y = base + rel.y;
@@ -177,26 +197,6 @@
                 if (!target.getType().isAir() && !target.isPassable()) {
                     blocked = true;
                     break;
-                }
-            }
-            if (blocked) {
-                blockedRejected++;
-                continue;
-            }
-
-            // Sparse 5x5 headroom sampling catches trees and buildings inside
-            // the room without scanning tens of thousands of empty blocks.
-            for (int gx = 0; gx <= 4 && !blocked; gx++) {
-                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 4.0D));
-                for (int gz = 0; gz <= 4 && !blocked; gz++) {
-                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 4.0D));
-                    for (int gy = 1; gy < builder.getHeight() - 1; gy += 3) {
-                        org.bukkit.block.Block block = world.getBlockAt(candidateX + dx, base + gy, candidateZ + dz);
-                        if (!block.getType().isAir() && !block.isPassable()) {
-                            blocked = true;
-                            break;
-                        }
-                    }
                 }
             }
             if (blocked) {
