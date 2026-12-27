@@ -33,12 +33,19 @@ schedule:
 
 auto-placement:
   world: ''
-  search-radius: 650
-  min-distance-from-world-spawn: 120
-  min-distance-from-players: 100
-  attempts: 100
-  max-ground-difference: 3
-  blocks-per-tick: 550
+  search-radius: 900
+  min-distance-from-world-spawn: 80
+  min-distance-from-players: 64
+  attempts: 320
+  max-ground-difference: 8
+  blocks-per-tick: 1200
+  max-build-ms-per-tick: 3
+  fallback-enabled: true
+  fallback-search-radius: 1800
+  fallback-attempts: 480
+  fallback-player-distance: 24
+  fallback-spawn-distance: 48
+  fallback-max-ground-difference: 14
   avoid-worldguard-regions: true
 
 structure:
