@@ -84,6 +84,47 @@ public final class WorldGuardBridge {
         return false;
     }
 
+    /**
+     * Tests a house footprint using one RegionManager lookup instead of
+     * resolving WorldGuard's platform/container for every sample coordinate.
+     */
+    public boolean intersectsExistingRegion(World world, int centerX, int y, int centerZ,
+                                             int halfWidth, int halfDepth) {
+        if (!plugin.getConfig().getBoolean("auto-placement.avoid-worldguard-regions", true)
+                || !plugin.getServer().getPluginManager().isPluginEnabled("WorldGuard")) return false;
+        try {
+            Object manager = getRegionManager(world);
+            if (manager == null) return false;
+            Class<?> vector = Class.forName("com.sk89q.worldedit.math.BlockVector3");
+            Method at = vector.getMethod("at", int.class, int.class, int.class);
+            Method applicable = null;
+            for (Method method : manager.getClass().getMethods()) {
+                if (method.getName().equals("getApplicableRegions") && method.getParameterTypes().length == 1
+                        && method.getParameterTypes()[0].isAssignableFrom(vector)) {
+                    applicable = method;
+                    break;
+                }
+            }
+            if (applicable == null) return false;
+            int[] xs = {centerX, centerX - halfWidth, centerX + halfWidth};
+            int[] zs = {centerZ, centerZ - halfDepth, centerZ + halfDepth};
+            for (int x : xs) {
+                for (int z : zs) {
+                    Object point = at.invoke(null, x, y, z);
+                    Object set = applicable.invoke(manager, point);
+                    Object regions = set.getClass().getMethod("getRegions").invoke(set);
+                    if (regions instanceof Iterable) {
+                        for (Object region : (Iterable<?>) regions) {
+                            Object regionId = region.getClass().getMethod("getId").invoke(region);
+                            if (regionId != null && !"__global__".equalsIgnoreCase(String.valueOf(regionId))) return true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     public boolean selectionIntersectsEvent(Player player, World eventWorld, int cx, int cz, double radius) {
         if (player == null || eventWorld == null || !player.getWorld().equals(eventWorld)
                 || !plugin.getServer().getPluginManager().isPluginEnabled("WorldGuard")) return false;
