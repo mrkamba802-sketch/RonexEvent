@@ -159,7 +159,7 @@ public final class EventManager {
         this.plannedBlocks.clear();
         this.state = State.BUILDING;
 
-        Map<BlockPos, Material> plan = builder.build(site.relativeSurfaceHeights);
+        Map<BlockPos, Material> plan = site.blockPlan;
         for (BlockPos relative : plan.keySet()) {
             plannedBlocks.add(new BlockPos(centerX + relative.x, baseY + relative.y, centerZ + relative.z));
         }
@@ -168,11 +168,16 @@ public final class EventManager {
                 plugin.getConfig().getDouble("protection.radius", 50.0));
         saveRecovery();
 
-        final int batchSize = Math.max(50, plugin.getConfig().getInt("auto-placement.blocks-per-tick", 550));
+        final int batchSize = Math.max(100, Math.min(3000,
+                plugin.getConfig().getInt("auto-placement.blocks-per-tick", 1200)));
+        final long maxBuildNanos = Math.max(1L,
+                plugin.getConfig().getLong("auto-placement.max-build-ms-per-tick", 3L)) * 1000000L;
         buildTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
             @Override public void run() {
                 int built = 0;
-                while (iterator.hasNext() && built < batchSize) {
+                long startedAt = System.nanoTime();
+                while (iterator.hasNext() && built < batchSize
+                        && (built == 0 || System.nanoTime() - startedAt < maxBuildNanos)) {
                     Map.Entry<BlockPos, Material> entry = iterator.next();
                     BlockPos rel = entry.getKey();
                     int x = centerX + rel.x;
@@ -180,8 +185,9 @@ public final class EventManager {
                     int z = centerZ + rel.z;
                     if (y < 0 || y >= eventWorld.getMaxHeight()) continue;
                     org.bukkit.block.Block block = eventWorld.getBlockAt(x, y, z);
-                    // The search selected an empty volume. Re-check to avoid overwriting a late change.
-                    if (!block.getType().isAir()) continue;
+                    // Re-check the target immediately before placement. Passable plants
+                    // may be replaced; solid blocks are never overwritten.
+                    if (!block.getType().isAir() && !block.isPassable()) continue;
                     block.setType(entry.getValue(), false);
                     placedBlocks.add(new BlockPos(x, y, z));
                     built++;
