@@ -26,130 +26,219 @@
         return Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0);
     }
 
+    /**
+     * Location search uses two bounded passes:
+     * 1) configured safety distances and terrain tolerance;
+     * 2) a wider, relaxed fallback (still never overlaps WorldGuard regions
+     *    or overwrites solid blocks).
+     *
+     * Candidate centres follow a golden-angle spiral. This gives much better
+     * coverage than independent random points and avoids evaluating duplicate
+     * coordinates. Terrain is sampled on a 5x5 grid; only real structure
+     * placements are checked block-by-block.
+     */
     private Site findSite(World world, HouseBuilder builder) {
         Location spawn = world.getSpawnLocation();
-        int configuredRadius = Math.max(50, plugin.getConfig().getInt("auto-placement.search-radius", 650));
-        double borderLimit = world.getWorldBorder().getSize() / 2.0 - Math.max(builder.getWidth(), builder.getDepth()) / 2.0 - 8.0;
-        int radius = borderLimit >= 50.0 ? Math.min(configuredRadius, (int) borderLimit) : configuredRadius;
-        int minSpawnDistance = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-world-spawn", 120));
-        if (minSpawnDistance >= radius) minSpawnDistance = Math.max(0, radius / 3);
-        int minPlayerDistance = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-players", 100));
-        int attempts = Math.max(10, plugin.getConfig().getInt("auto-placement.attempts", 180));
-        int maxDifference = Math.max(0, plugin.getConfig().getInt("auto-placement.max-ground-difference", 3));
+        int configuredRadius = Math.max(64, plugin.getConfig().getInt("auto-placement.search-radius", 900));
+        int configuredMinSpawn = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-world-spawn", 80));
+        int configuredMinPlayer = Math.max(0, plugin.getConfig().getInt("auto-placement.min-distance-from-players", 64));
+        int configuredSlope = Math.max(0, plugin.getConfig().getInt("auto-placement.max-ground-difference", 8));
+        int attempts = Math.max(64, plugin.getConfig().getInt("auto-placement.attempts", 320));
+
+        Site site = searchSitePass(world, builder, spawn, configuredRadius,
+                configuredMinSpawn, configuredMinPlayer, configuredSlope, attempts, "обычный");
+        if (site != null) return site;
+
+        if (!plugin.getConfig().getBoolean("auto-placement.fallback-enabled", true)) {
+            plugin.getLogger().warning("Не найдена площадка для Дома Великана. Обычный поиск завершён без результата.");
+            return null;
+        }
+
+        int fallbackRadius = Math.max(configuredRadius, plugin.getConfig().getInt("auto-placement.fallback-search-radius", 1800));
+        int fallbackAttempts = Math.max(128, plugin.getConfig().getInt("auto-placement.fallback-attempts", 480));
+        int fallbackPlayerDistance = Math.min(configuredMinPlayer,
+                Math.max(0, plugin.getConfig().getInt("auto-placement.fallback-player-distance", 24)));
+        int fallbackSpawnDistance = Math.min(configuredMinSpawn,
+                Math.max(0, plugin.getConfig().getInt("auto-placement.fallback-spawn-distance", 48)));
+        int fallbackSlope = Math.max(configuredSlope,
+                plugin.getConfig().getInt("auto-placement.fallback-max-ground-difference", 14));
+
+        site = searchSitePass(world, builder, spawn, fallbackRadius,
+                fallbackSpawnDistance, fallbackPlayerDistance, fallbackSlope, fallbackAttempts, "резервный");
+        if (site != null) {
+            plugin.getLogger().warning("Обычный поиск не нашёл площадку. Использована резервная площадка в "
+                    + world.getName() + " (" + site.centerX + ", " + site.baseY + ", " + site.centerZ + ").");
+        } else {
+            plugin.getLogger().warning("Не удалось найти безопасное место даже резервным поиском. "
+                    + "Проверьте границу мира, WorldGuard-регионы, min-distance-from-players и радиус поиска.");
+        }
+        return site;
+    }
+
+    private Site searchSitePass(World world, HouseBuilder builder, Location spawn,
+                                int requestedRadius, int minSpawnDistance, int minPlayerDistance,
+                                int maxDifference, int attempts, String passName) {
         int halfW = builder.getWidth() / 2;
         int halfD = builder.getDepth() / 2;
+        int footprintMargin = Math.max(halfW, halfD) + 3;
+        double borderRadius = world.getWorldBorder().getSize() / 2.0 - footprintMargin - 2.0;
+        if (borderRadius < 16.0) {
+            plugin.getLogger().warning("Граница мира слишком мала для дома Великана в мире " + world.getName());
+            return null;
+        }
+        int radius = Math.max(16, Math.min(requestedRadius, (int) borderRadius));
+        int minDistance = Math.max(0, Math.min(minSpawnDistance, radius - 1));
+        double rotation = random.nextDouble() * Math.PI * 2.0;
+        int tested = 0;
+        int terrainRejected = 0;
+        int blockedRejected = 0;
 
         for (int attempt = 0; attempt < attempts; attempt++) {
-            double angle = random.nextDouble() * Math.PI * 2.0;
-            double distance = minSpawnDistance + random.nextDouble() * Math.max(1, radius - minSpawnDistance);
+            double progress = (attempt + 0.5D) / (double) attempts;
+            double distance = minDistance + Math.sqrt(progress) * Math.max(1, radius - minDistance);
+            double angle = rotation + attempt * 2.399963229728653D;
             int candidateX = spawn.getBlockX() + (int) Math.round(Math.cos(angle) * distance);
             int candidateZ = spawn.getBlockZ() + (int) Math.round(Math.sin(angle) * distance);
-            if (!insideWorldBorder(world, candidateX, candidateZ, halfW + 4, halfD + 4)) continue;
+            tested++;
+
+            if (!insideWorldBorder(world, candidateX, candidateZ, halfW + 3, halfD + 3)) continue;
             if (tooCloseToPlayers(world, candidateX, candidateZ, minPlayerDistance)) continue;
-            if (worldGuard.isInsideExistingRegion(world, candidateX, Math.max(1, world.getHighestBlockYAt(candidateX, candidateZ)), candidateZ)) continue;
 
-            int[][] surface = new int[builder.getWidth()][builder.getDepth()];
-            int minY = Integer.MAX_VALUE;
-            int maxY = Integer.MIN_VALUE;
-            boolean valid = true;
-            for (int dx = -halfW; dx <= halfW && valid; dx++) {
-                for (int dz = -halfD; dz <= halfD; dz++) {
-                    int x = candidateX + dx;
-                    int z = candidateZ + dz;
-                    int surfaceY = findSolidSurface(world, x, z);
-                    if (surfaceY == Integer.MIN_VALUE) { valid = false; break; }
-                    surface[dx + halfW][dz + halfD] = surfaceY;
-                    minY = Math.min(minY, surfaceY);
-                    maxY = Math.max(maxY, surfaceY);
-                }
-            }
-            if (!valid || maxY - minY > maxDifference) continue;
-            int base = maxY + 1;
-            if (base + builder.getHeight() >= world.getMaxHeight() - 2 || base < 2) continue;
-
-            // A clear room volume is mandatory; the generator never removes terrain or player builds.
-            for (int dx = -halfW; dx <= halfW && valid; dx++) {
-                for (int dz = -halfD; dz <= halfD && valid; dz++) {
-                    for (int y = base; y < base + builder.getHeight(); y++) {
-                        if (!world.getBlockAt(candidateX + dx, y, candidateZ + dz).getType().isAir()) {
-                            valid = false;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!valid) continue;
             int[][] regionSamples = new int[][] {
                     {0, 0}, {-halfW, -halfD}, {-halfW, halfD}, {halfW, -halfD}, {halfW, halfD},
                     {0, -halfD}, {0, halfD}, {-halfW, 0}, {halfW, 0}
             };
             boolean overlapsRegion = false;
             for (int[] sample : regionSamples) {
-                if (worldGuard.isInsideExistingRegion(world, candidateX + sample[0], base, candidateZ + sample[1])) {
+                int sampleY = Math.max(1, world.getHighestBlockYAt(candidateX + sample[0], candidateZ + sample[1]));
+                if (worldGuard.isInsideExistingRegion(world, candidateX + sample[0], sampleY, candidateZ + sample[1])) {
                     overlapsRegion = true;
                     break;
                 }
             }
             if (overlapsRegion) continue;
 
-            // Outer decorative beams extend one block beyond the nominal footprint.
-            for (int dx = -halfW - 1; dx <= halfW + 1 && valid; dx++) {
-                for (int dz = -halfD - 1; dz <= halfD + 1 && valid; dz++) {
-                    if (Math.abs(dx) <= halfW && Math.abs(dz) <= halfD) continue;
-                    for (int y = base; y < base + builder.getHeight(); y++) {
-                        if (!world.getBlockAt(candidateX + dx, y, candidateZ + dz).getType().isAir()) {
-                            valid = false;
-                            break;
-                        }
-                    }
+            // Sample terrain over the whole footprint. This avoids demanding an
+            // unnaturally flat 41x31 plateau while still rejecting steep slopes.
+            int minY = Integer.MAX_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            int[][] surface = new int[builder.getWidth()][builder.getDepth()];
+            boolean terrainValid = true;
+            for (int gx = 0; gx <= 4 && terrainValid; gx++) {
+                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 4.0D));
+                for (int gz = 0; gz <= 4; gz++) {
+                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 4.0D));
+                    int y = findSolidSurface(world, candidateX + dx, candidateZ + dz);
+                    if (y == Integer.MIN_VALUE) { terrainValid = false; break; }
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
                 }
             }
-            if (!valid) continue;
-
-            // The entrance staircase extends two blocks beyond the front wall.
-            for (int dx = -2; dx <= 2 && valid; dx++) {
-                if (!world.getBlockAt(candidateX + dx, base, candidateZ + halfD + 1).getType().isAir()
-                        || !world.getBlockAt(candidateX + dx, base + 1, candidateZ + halfD + 2).getType().isAir()) {
-                    valid = false;
-                }
+            if (!terrainValid || maxY - minY > maxDifference) {
+                terrainRejected++;
+                continue;
             }
-            if (!valid) continue;
 
-            // A framed picture and the clock project two blocks beyond the rear wall.
-            if (!world.getBlockAt(candidateX, base + 10, candidateZ - halfD - 2).getType().isAir()
-                    || !world.getBlockAt(candidateX + 10, base + 12, candidateZ - halfD - 2).getType().isAir()) continue;
-
-            // Check the four support columns below the deck before allowing the builder to use them.
+            // HouseBuilder adds four support columns; sample their exact ground
+            // positions too so the platform rests on valid terrain.
             int[] supportX = {-halfW + 1, halfW - 1};
             int[] supportZ = {-halfD + 1, halfD - 1};
             for (int sx : supportX) {
                 for (int sz : supportZ) {
-                    int surfaceY = surface[sx + halfW][sz + halfD];
-                    for (int y = surfaceY + 1; y < base; y++) {
-                        if (!world.getBlockAt(candidateX + sx, y, candidateZ + sz).getType().isAir()) {
-                            valid = false;
+                    int y = findSolidSurface(world, candidateX + sx, candidateZ + sz);
+                    if (y == Integer.MIN_VALUE) { terrainValid = false; break; }
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                }
+            }
+            if (!terrainValid || maxY - minY > maxDifference) {
+                terrainRejected++;
+                continue;
+            }
+
+            int base = maxY + 1;
+            if (base < 2 || base + builder.getHeight() >= world.getMaxHeight() - 2) {
+                terrainRejected++;
+                continue;
+            }
+
+            int[][] relative = new int[builder.getWidth()][builder.getDepth()];
+            for (int sx : supportX) {
+                for (int sz : supportZ) {
+                    int ground = findSolidSurface(world, candidateX + sx, candidateZ + sz);
+                    if (ground == Integer.MIN_VALUE) { terrainValid = false; break; }
+                    relative[sx + halfW][sz + halfD] = ground - base;
+                }
+            }
+            if (!terrainValid) continue;
+
+            Map<BlockPos, Material> plan = builder.build(relative);
+            boolean blocked = false;
+
+            // Check every block the structure will place, but not every empty
+            // voxel in the house's bounding box. This is both faster and safer:
+            // unrelated air space is not treated as an obstruction.
+            for (Map.Entry<BlockPos, Material> placement : plan.entrySet()) {
+                BlockPos rel = placement.getKey();
+                int y = base + rel.y;
+                if (y < 0 || y >= world.getMaxHeight()) { blocked = true; break; }
+                org.bukkit.block.Block target = world.getBlockAt(candidateX + rel.x, y, candidateZ + rel.z);
+                if (!target.getType().isAir() && !target.isPassable()) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked) {
+                blockedRejected++;
+                continue;
+            }
+
+            // Sparse 5x5 headroom sampling catches trees and buildings inside
+            // the room without scanning tens of thousands of empty blocks.
+            for (int gx = 0; gx <= 4 && !blocked; gx++) {
+                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 4.0D));
+                for (int gz = 0; gz <= 4 && !blocked; gz++) {
+                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 4.0D));
+                    for (int gy = 1; gy < builder.getHeight() - 1; gy += 3) {
+                        org.bukkit.block.Block block = world.getBlockAt(candidateX + dx, base + gy, candidateZ + dz);
+                        if (!block.getType().isAir() && !block.isPassable()) {
+                            blocked = true;
                             break;
                         }
                     }
                 }
             }
-            if (!valid) continue;
-
-            int[][] relative = new int[builder.getWidth()][builder.getDepth()];
-            for (int x = 0; x < builder.getWidth(); x++) {
-                for (int z = 0; z < builder.getDepth(); z++) relative[x][z] = surface[x][z] - base;
+            if (blocked) {
+                blockedRejected++;
+                continue;
             }
-            return new Site(candidateX, candidateZ, base, relative);
+
+            plugin.getLogger().info("Найдена площадка (" + passName + " поиск): мир=" + world.getName()
+                    + ", x=" + candidateX + ", y=" + base + ", z=" + candidateZ
+                    + ", перепад=" + (maxY - minY) + ", проверено кандидатов=" + tested
+                    + ", размер постройки=" + plan.size() + " блоков.");
+            return new Site(candidateX, candidateZ, base, relative, plan);
         }
+
+        plugin.getLogger().info("Поиск площадки (" + passName + "): проверено " + tested
+                + " мест; отклонено по рельефу: " + terrainRejected
+                + ", из-за препятствий: " + blockedRejected + ".");
         return null;
     }
 
     private int findSolidSurface(World world, int x, int z) {
-        int y = world.getHighestBlockYAt(x, z);
-        y = Math.min(y, world.getMaxHeight() - 1);
+        int y = Math.min(world.getHighestBlockYAt(x, z), world.getMaxHeight() - 1);
         for (; y > 0; y--) {
             Material type = world.getBlockAt(x, y, z).getType();
-            if (type.isSolid() && !type.isAir()) return y;
+            if (!type.isSolid() || type.isAir()) continue;
+            String name = type.name();
+            // Do not mistake tree canopies or man-made blocks above the ground
+            // for the terrain surface.
+            if (name.endsWith("_LEAVES") || name.endsWith("_LOG") || name.endsWith("_WOOD")
+                    || name.endsWith("_PLANKS") || name.endsWith("_FENCE")
+                    || name.endsWith("_GLASS") || name.contains("CARPET")
+                    || name.equals("SNOW") || name.equals("POWDER_SNOW")) continue;
+            return y;
         }
         return Integer.MIN_VALUE;
     }
