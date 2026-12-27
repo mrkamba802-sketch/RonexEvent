@@ -104,19 +104,10 @@
             if (!insideWorldBorder(world, candidateX, candidateZ, halfW + 3, halfD + 3)) continue;
             if (tooCloseToPlayers(world, candidateX, candidateZ, minPlayerDistance)) continue;
 
-            int[][] regionSamples = new int[][] {
-                    {0, 0}, {-halfW, -halfD}, {-halfW, halfD}, {halfW, -halfD}, {halfW, halfD},
-                    {0, -halfD}, {0, halfD}, {-halfW, 0}, {halfW, 0}
-            };
-            boolean overlapsRegion = false;
-            for (int[] sample : regionSamples) {
-                int sampleY = Math.max(1, world.getHighestBlockYAt(candidateX + sample[0], candidateZ + sample[1]));
-                if (worldGuard.isInsideExistingRegion(world, candidateX + sample[0], sampleY, candidateZ + sample[1])) {
-                    overlapsRegion = true;
-                    break;
-                }
+            int regionCheckY = Math.max(1, world.getHighestBlockYAt(candidateX, candidateZ));
+            if (worldGuard.intersectsExistingRegion(world, candidateX, regionCheckY, candidateZ, halfW + 2, halfD + 2)) {
+                continue;
             }
-            if (overlapsRegion) continue;
 
             // Sample terrain over the whole footprint. This avoids demanding an
             // unnaturally flat 41x31 plateau while still rejecting steep slopes.
