@@ -158,11 +158,14 @@
     private static final class Site {
         final int centerX, centerZ, baseY;
         final int[][] relativeSurfaceHeights;
-        Site(int centerX, int centerZ, int baseY, int[][] relativeSurfaceHeights) {
+        final Map<BlockPos, Material> blockPlan;
+        Site(int centerX, int centerZ, int baseY, int[][] relativeSurfaceHeights,
+             Map<BlockPos, Material> blockPlan) {
             this.centerX = centerX;
             this.centerZ = centerZ;
             this.baseY = baseY;
             this.relativeSurfaceHeights = relativeSurfaceHeights;
+            this.blockPlan = blockPlan;
         }
     }
 
