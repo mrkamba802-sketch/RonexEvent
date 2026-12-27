@@ -175,10 +175,12 @@ public final class EventManager {
         buildTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
             @Override public void run() {
                 int built = 0;
+                int processed = 0;
                 long startedAt = System.nanoTime();
-                while (iterator.hasNext() && built < batchSize
-                        && (built == 0 || System.nanoTime() - startedAt < maxBuildNanos)) {
+                while (iterator.hasNext() && processed < batchSize
+                        && (processed == 0 || System.nanoTime() - startedAt < maxBuildNanos)) {
                     Map.Entry<BlockPos, Material> entry = iterator.next();
+                    processed++;
                     BlockPos rel = entry.getKey();
                     int x = centerX + rel.x;
                     int y = baseY + rel.y;
