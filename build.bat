@@ -7,5 +7,5 @@ if errorlevel 1 exit /b 1
 cd /d "%ROOT%"
 call mvn clean package
 if errorlevel 1 exit /b %errorlevel%
-echo Built: target\RonexEvent-1.0.0.jar
+echo Built: target\RonexEvent-1.1.0.jar
 endlocal
