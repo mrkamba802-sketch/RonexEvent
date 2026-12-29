@@ -1,10 +1,15 @@
+        eventDurationMillis = duration;
         eventEndAt = System.currentTimeMillis() + duration;
         long interval = Math.max(60000L, (long) (plugin.getConfig().getDouble("schedule.interval-hours", 12.0) * 3600000.0));
         nextStartAt = eventStartAt + interval;
         if (nextStartAt <= System.currentTimeMillis()) nextStartAt = System.currentTimeMillis() + interval;
         dataStore.setNextStartAt(nextStartAt);
         broadcastMessage("event-start");
+        if (plugin.getConfig().getBoolean("messages.show-event-coordinates", true)) {
+            broadcastMessage("event-location");
+        }
         spawnBoss();
+        createEventBossBar();
         spawnGifts(Math.max(0, plugin.getConfig().getInt("gifts.initial-count", 4)));
         startGiftTask();
         startGlowTask();
@@ -105,7 +110,8 @@
             if (tooCloseToPlayers(world, candidateX, candidateZ, minPlayerDistance)) continue;
 
             int regionCheckY = Math.max(1, world.getHighestBlockYAt(candidateX, candidateZ));
-            if (worldGuard.intersectsExistingRegion(world, candidateX, regionCheckY, candidateZ, halfW + 2, halfD + 2)) {
+            if (plugin.getConfig().getBoolean("auto-placement.avoid-worldguard-regions", true)
+                    && worldGuard.intersectsExistingRegion(world, candidateX, regionCheckY, candidateZ, halfW + 2, halfD + 2)) {
                 continue;
             }
 
@@ -115,10 +121,11 @@
             int maxY = Integer.MIN_VALUE;
             int[][] surface = new int[builder.getWidth()][builder.getDepth()];
             boolean terrainValid = true;
-            for (int gx = 0; gx <= 4 && terrainValid; gx++) {
-                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 4.0D));
-                for (int gz = 0; gz <= 4; gz++) {
-                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 4.0D));
+            int terrainSamples = Math.max(2, Math.min(8, plugin.getConfig().getInt("auto-placement.terrain-samples", 4)));
+            for (int gx = 0; gx <= terrainSamples && terrainValid; gx++) {
+                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / terrainSamples));
+                for (int gz = 0; gz <= terrainSamples; gz++) {
+                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / terrainSamples));
                     int y = findSolidSurface(world, candidateX + dx, candidateZ + dz);
                     if (y == Integer.MIN_VALUE) { terrainValid = false; break; }
                     minY = Math.min(minY, y);
@@ -167,11 +174,13 @@
             // rejects obstructed candidates before the comparatively costly
             // complete structure plan is materialized and checked.
             boolean blocked = false;
-            for (int gx = 0; gx <= 8 && !blocked; gx++) {
-                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / 8.0D));
-                for (int gz = 0; gz <= 8 && !blocked; gz++) {
-                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / 8.0D));
-                    for (int gy = 1; gy < builder.getHeight() - 1; gy += 3) {
+            int headroomSamples = Math.max(2, Math.min(16, plugin.getConfig().getInt("auto-placement.headroom-samples", 8)));
+            int headroomVerticalStep = Math.max(1, plugin.getConfig().getInt("auto-placement.headroom-vertical-step", 3));
+            for (int gx = 0; gx <= headroomSamples && !blocked; gx++) {
+                int dx = (int) Math.round(-halfW + (2.0D * halfW * gx / headroomSamples));
+                for (int gz = 0; gz <= headroomSamples && !blocked; gz++) {
+                    int dz = (int) Math.round(-halfD + (2.0D * halfD * gz / headroomSamples));
+                    for (int gy = 1; gy < builder.getHeight() - 1; gy += headroomVerticalStep) {
                         org.bukkit.block.Block block = world.getBlockAt(candidateX + dx, base + gy, candidateZ + dz);
                         if (!block.getType().isAir() && !block.isPassable()) {
                             blocked = true;
@@ -252,6 +261,18 @@
         return false;
     }
 
+    private boolean isAllowedGiftSupport(Material material) {
+        List<String> configured = plugin.getConfig().getStringList("gifts.allowed-support-materials");
+        if (configured == null || configured.isEmpty()) {
+            return material == Material.RED_CARPET || material == Material.WHITE_CARPET;
+        }
+        for (String name : configured) {
+            Material allowed = Material.matchMaterial(name);
+            if (allowed != null && allowed == material) return true;
+        }
+        return false;
+    }
+
     private void spawnGifts(int requested) {
         if (state != State.ACTIVE || eventWorld == null) return;
         int maximum = Math.max(0, plugin.getConfig().getInt("gifts.max-total-per-event", 90));
@@ -259,6 +280,10 @@
         int attempts = Math.max(10, plugin.getConfig().getInt("gifts.location-attempts", 100));
         int halfW = width / 2;
         int halfD = depth / 2;
+        int edgeInset = Math.max(1, plugin.getConfig().getInt("gifts.edge-inset", 6));
+        int spawnYOffset = Math.max(1, plugin.getConfig().getInt("gifts.spawn-y-offset", 2));
+        boolean requireCarpet = plugin.getConfig().getBoolean("gifts.require-carpet-below", true);
+        boolean requireAirAbove = plugin.getConfig().getBoolean("gifts.require-air-above", true);
         Material giftMaterial = Material.matchMaterial(plugin.getConfig().getString("gifts.display-block", "BARREL"));
         if (giftMaterial == null || !giftMaterial.isBlock() || giftMaterial.isAir()) giftMaterial = Material.BARREL;
 
@@ -266,15 +291,15 @@
         while (spawned < requested && totalSpawned < maximum && gifts.size() < maxActive) {
             boolean found = false;
             for (int attempt = 0; attempt < attempts; attempt++) {
-                int x = centerX + random.nextInt(Math.max(1, width - 12)) - (halfW - 6);
-                int z = centerZ + random.nextInt(Math.max(1, depth - 12)) - (halfD - 6);
-                int y = baseY + 2;
+                int x = centerX + random.nextInt(Math.max(1, width - edgeInset * 2)) - (halfW - edgeInset);
+                int z = centerZ + random.nextInt(Math.max(1, depth - edgeInset * 2)) - (halfD - edgeInset);
+                int y = baseY + spawnYOffset;
                 BlockPos pos = new BlockPos(x, y, z);
                 if (gifts.contains(pos)) continue;
                 Material atGift = eventWorld.getBlockAt(x, y, z).getType();
                 Material below = eventWorld.getBlockAt(x, y - 1, z).getType();
                 Material belowFloor = eventWorld.getBlockAt(x, y - 2, z).getType();
-                if (!atGift.isAir() || !(below == Material.RED_CARPET || below == Material.WHITE_CARPET)
-                        || !belowFloor.isSolid()) continue;
-                if (!eventWorld.getBlockAt(x, y + 1, z).getType().isAir()) continue;
+                boolean allowedSupport = isAllowedGiftSupport(below);
+                if (!atGift.isAir() || (requireCarpet && !allowedSupport) || !belowFloor.isSolid()) continue;
+                if (requireAirAbove && !eventWorld.getBlockAt(x, y + 1, z).getType().isAir()) continue;
                 eventWorld.getBlockAt(x, y, z).setType(giftMaterial, false);
