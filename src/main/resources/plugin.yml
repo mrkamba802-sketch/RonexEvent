@@ -1,5 +1,5 @@
 name: RonexEvent
-version: 1.0.0
+version: 1.1.0
 main: ru.server.gianthouse.GiantHousePlugin
 author: Its_Ronex
 description: Автоматический ивент «Дом Великана» с подарками и валютой.
