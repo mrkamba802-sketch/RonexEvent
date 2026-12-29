@@ -86,7 +86,6 @@
             event.getDrops().clear();
             event.setDroppedExp(0);
         }
-        if (bossBar != null) bossBar.setProgress(0.0);
         boss = null;
         bossId = null;
     }
