@@ -1,7 +1,14 @@
 # RonexEvent — Дом Великана
+# Новые параметры автоматически добавляются при обновлении плагина.
+# Уже существующие значения в config.yml сохраняются.
+config-version: 2
+
 messages:
   prefix: '&6&lДом Великана &8» &r'
   event-start: '&aДом Великана появился! Собирайте подарки!'
+  event-location: '&eМесто ивента: &f{world} &8| &7X: &f{x} &7Y: &f{y} &7Z: &f{z}'
+  show-event-coordinates: true
+  show-event-coordinates-on-info: true
   event-end: '&cИвент «Дом Великана» завершён. Спасибо за участие!'
   build-failed: '&cНе удалось найти свободное место для Дома Великана.'
   gift-found: '&aВы подобрали подарок! Собрано: &e{count}&a. Баланс: &6{balance}'
@@ -20,7 +27,7 @@ messages:
   player-not-found: '&cИгрок не найден.'
   balance-updated: '&aБаланс игрока &e{player}&a обновлён: &6{balance}&a.'
   not-enough-balance: '&cНедостаточно подарков.'
-  reload: '&aКонфигурация перезагружена.'
+  reload: '&aКонфигурация перезагружена. Новые параметры добавлены, ваши значения сохранены.'
   no-gifts-left: '&7Все подарки этого ивента уже подобраны.'
 
 schedule:
@@ -38,6 +45,9 @@ auto-placement:
   min-distance-from-players: 64
   attempts: 320
   max-ground-difference: 8
+  terrain-samples: 4
+  headroom-samples: 8
+  headroom-vertical-step: 3
   blocks-per-tick: 1200
   max-build-ms-per-tick: 3
   fallback-enabled: true
@@ -67,6 +77,13 @@ gifts:
   max-active-at-once: 12
   location-attempts: 100
   display-block: BARREL
+  edge-inset: 6
+  spawn-y-offset: 2
+  require-carpet-below: true
+  allowed-support-materials:
+    - RED_CARPET
+    - WHITE_CARPET
+  require-air-above: true
   pickup-message: true
   save-balance-after-each-pickup: true
 
@@ -99,7 +116,21 @@ boss:
   offset-z: -5.5
   remove-on-event-end: true
   no-drops: true
-  boss-bar: true
+  boss-bar: true # Старый параметр. Автоматически переносится в boss-bar.enabled.
+
+# Настройки BossBar независимы от босса: панель и таймер работают даже если босс выключен или побеждён.
+boss-bar:
+  enabled: true
+  title: '&6&lДОМ ВЕЛИКАНА &8┃ &fДо конца: &e{time_left} &8┃ &c❤ &f{boss_health}/{boss_max_health} &8┃ &bПодарки: &f{gifts_remaining}'
+  color: YELLOW # BLUE, GREEN, PINK, PURPLE, RED, WHITE, YELLOW
+  style: SEGMENTED_10 # SOLID, SEGMENTED_6, SEGMENTED_10, SEGMENTED_12, SEGMENTED_20
+  progress-mode: EVENT_TIME # EVENT_TIME или BOSS_HEALTH
+  time-format: HH:MM:SS # HH:MM:SS или MM:SS
+  update-interval-ticks: 20
+  player-range: 0.0 # 0 = весь мир события; иначе радиус показа от центра ивента.
+  # Доступные плейсхолдеры title: {time_left}, {time_left_seconds}, {boss_name},
+  # {boss_health}, {boss_max_health}, {boss_health_percent}, {gifts_remaining},
+  # {gifts_spawned}, {gifts_max}, {leader}, {world}, {x}, {y}, {z}.
 
 protection:
   enabled: true
