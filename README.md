@@ -4,7 +4,7 @@ Minecraft **Дом Великана** event plugin for **Paper / Purpur**.
 
 - Plugin name: `RonexEvent`
 - Author: `Its_Ronex`
-- Maven artifact: `target/RonexEvent-1.0.0.jar`
+- Maven artifact: `target/RonexEvent-1.1.0.jar`
 
 ## Build locally
 
@@ -39,11 +39,17 @@ Main settings in `config.yml`:
 - `auto-placement.blocks-per-tick`: maximum planned placements per tick.
 - `auto-placement.max-build-ms-per-tick`: time budget per build tick.
 
-The builder reuses the already validated placement plan and places blocks with physics disabled in bounded batches. Server owners can run `/re info` and inspect the server log for the selected world/coordinates and rejected-candidate counters.
+The builder reuses the already validated placement plan and places blocks with physics disabled in bounded batches. Event start announcements include the world and X/Y/Z coordinates; `/re info` also displays them while the event is active or being built.
+
+## BossBar and configuration updates
+
+The BossBar is now an event panel with a configurable title, color, segmented style, progress mode, update interval, and viewer radius. Its default progress is the event countdown, so it remains visible and counts down even when the boss is defeated. The title supports `{time_left}`, `{boss_health}`, `{boss_max_health}`, `{gifts_remaining}`, `{leader}`, `{world}`, `{x}`, `{y}`, and other documented placeholders in `config.yml`.
+
+On startup and `/re reload`, the plugin merges the defaults shipped with the current version into the existing `config.yml`. Existing values and custom keys are retained; only missing options are added. The former `boss.boss-bar` option is migrated to `boss-bar.enabled` on upgrade.
 
 ## GitHub Actions
 
-Every push to `main` runs the Maven build. When successful, the JAR is uploaded as a workflow artifact named `RonexEvent-1.0.0`. Open the repository's **Actions** tab, select the latest successful **Build RonexEvent** run, then download the artifact.
+Every push to `main` runs the Maven build. When successful, the JAR is uploaded as a workflow artifact named `RonexEvent-1.1.0`. Open the repository's **Actions** tab, select the latest successful **Build RonexEvent** run, then download the artifact.
 
 ## Optional integrations
 
