@@ -73,10 +73,6 @@
             setOptionalBossAttribute(boss, "boss.follow-range", "GENERIC_FOLLOW_RANGE", "FOLLOW_RANGE");
             setOptionalBossAttribute(boss, "boss.knockback-resistance", "GENERIC_KNOCKBACK_RESISTANCE", "KNOCKBACK_RESISTANCE");
             boss.setHealth(Math.min(maxHealth, getMaxHealth(boss)));
-            if (plugin.getConfig().getBoolean("boss.boss-bar", true)) {
-                bossBar = Bukkit.createBossBar(boss.getCustomName(), BarColor.RED, BarStyle.SOLID);
-                for (Player player : eventWorld.getPlayers()) bossBar.addPlayer(player);
-            }
         } catch (Throwable exception) {
             plugin.getLogger().log(Level.WARNING, "Не удалось создать босса Дома Великана.", exception);
         }
@@ -173,23 +169,103 @@
         return Math.max(40L, plugin.getConfig().getLong("leader-glow.update-interval-ticks", 20L) * 3L + 20L);
     }
 
+    private boolean isBossBarEnabled() {
+        return plugin.getConfig().getBoolean("boss-bar.enabled",
+                plugin.getConfig().getBoolean("boss.boss-bar", true));
+    }
+
+    private void createEventBossBar() {
+        removeEventBossBar();
+        if (!isBossBarEnabled()) return;
+        bossBar = Bukkit.createBossBar("", getBossBarColor(), getBossBarStyle());
+        updateBossBar();
+    }
+
+    private void removeEventBossBar() {
+        if (bossBar != null) {
+            bossBar.removeAll();
+            bossBar = null;
+        }
+    }
+
+    private BarColor getBossBarColor() {
+        String configured = plugin.getConfig().getString("boss-bar.color", "YELLOW");
+        try { return BarColor.valueOf(configured == null ? "YELLOW" : configured.trim().toUpperCase(java.util.Locale.ROOT)); }
+        catch (Exception ignored) { return BarColor.YELLOW; }
+    }
+
+    private BarStyle getBossBarStyle() {
+        String configured = plugin.getConfig().getString("boss-bar.style", "SEGMENTED_10");
+        try { return BarStyle.valueOf(configured == null ? "SEGMENTED_10" : configured.trim().toUpperCase(java.util.Locale.ROOT)); }
+        catch (Exception ignored) { return BarStyle.SEGMENTED_10; }
+    }
+
     private void startBossBarTask() {
         if (bossBar == null) return;
+        long interval = Math.max(1L, plugin.getConfig().getLong("boss-bar.update-interval-ticks", 20L));
         bossBarTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
             @Override public void run() { updateBossBar(); }
-        }, 20L, 20L);
+        }, interval, interval);
     }
 
     private void updateBossBar() {
-        if (bossBar == null) return;
-        if (boss == null || !boss.isValid() || boss.isDead()) {
-            bossBar.setProgress(0.0);
-            return;
+        if (bossBar == null || state != State.ACTIVE) return;
+        bossBar.setColor(getBossBarColor());
+        bossBar.setStyle(getBossBarStyle());
+
+        long timeLeft = getTimeLeftSeconds();
+        String timeFormat = plugin.getConfig().getString("boss-bar.time-format", "HH:MM:SS");
+        String timeText;
+        if ("MM:SS".equalsIgnoreCase(timeFormat)) {
+            timeText = String.format(java.util.Locale.ROOT, "%02d:%02d", timeLeft / 60L, timeLeft % 60L);
+        } else {
+            timeText = String.format(java.util.Locale.ROOT, "%02d:%02d:%02d",
+                    timeLeft / 3600L, (timeLeft % 3600L) / 60L, timeLeft % 60L);
         }
-        double max = Math.max(1.0, getMaxHealth(boss));
-        bossBar.setProgress(Math.max(0.0, Math.min(1.0, boss.getHealth() / max)));
+
+        boolean bossAlive = boss != null && boss.isValid() && !boss.isDead();
+        double bossMaxHealth = bossAlive ? Math.max(1.0, getMaxHealth(boss)) : 0.0;
+        double bossHealth = bossAlive ? Math.max(0.0, boss.getHealth()) : 0.0;
+        long maxGifts = Math.max(0L, plugin.getConfig().getLong("gifts.max-total-per-event", 90L));
+        String leader = getLeaderName();
+        if (leader == null || leader.isEmpty()) leader = "—";
+        String title = plugin.getConfig().getString("boss-bar.title",
+                "&6&lДОМ ВЕЛИКАНА &8┃ &fДо конца: &e{time_left}");
+        title = title.replace("{time_left}", timeText)
+                .replace("{time_left_seconds}", String.valueOf(timeLeft))
+                .replace("{boss_name}", boss == null ? "Великан" : (boss.getCustomName() == null ? "Великан" : boss.getCustomName()))
+                .replace("{boss_health}", bossAlive ? String.valueOf((long) Math.ceil(bossHealth)) : "—")
+                .replace("{boss_max_health}", bossAlive ? String.valueOf((long) Math.ceil(bossMaxHealth)) : "—")
+                .replace("{boss_health_percent}", bossAlive ? String.valueOf(Math.round(bossHealth * 100.0 / bossMaxHealth)) : "0")
+                .replace("{gifts_remaining}", String.valueOf(gifts.size()))
+                .replace("{gifts_spawned}", String.valueOf(totalSpawned))
+                .replace("{gifts_max}", String.valueOf(maxGifts))
+                .replace("{leader}", leader)
+                .replace("{world}", eventWorld == null ? "" : eventWorld.getName())
+                .replace("{x}", String.valueOf(centerX))
+                .replace("{y}", String.valueOf(baseY))
+                .replace("{z}", String.valueOf(centerZ));
+        String coloredTitle = color(title);
+        if (!coloredTitle.equals(bossBar.getTitle())) bossBar.setTitle(coloredTitle);
+
+        String progressMode = plugin.getConfig().getString("boss-bar.progress-mode", "EVENT_TIME");
+        double progress;
+        if ("BOSS_HEALTH".equalsIgnoreCase(progressMode) || "HEALTH".equalsIgnoreCase(progressMode)) {
+            progress = bossAlive ? bossHealth / bossMaxHealth : 0.0;
+        } else {
+            long duration = Math.max(1L, eventDurationMillis);
+            progress = eventEndAt > 0L ? (eventEndAt - System.currentTimeMillis()) / (double) duration : 0.0;
+        }
+        bossBar.setProgress(Math.max(0.0, Math.min(1.0, progress)));
+
+        double range = Math.max(0.0, plugin.getConfig().getDouble("boss-bar.player-range", 0.0));
+        double rangeSquared = range * range;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player.getWorld().equals(eventWorld)) bossBar.addPlayer(player);
+            boolean visible = eventWorld != null && player.getWorld().equals(eventWorld);
+            if (visible && range > 0.0) {
+                visible = player.getLocation().distanceSquared(new Location(eventWorld, centerX, baseY, centerZ)) <= rangeSquared;
+            }
+            if (visible) bossBar.addPlayer(player);
             else bossBar.removePlayer(player);
         }
     }
