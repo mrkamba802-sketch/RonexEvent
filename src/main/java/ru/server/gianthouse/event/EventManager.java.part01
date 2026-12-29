@@ -58,6 +58,7 @@ public final class EventManager {
     private int baseY;
     private int centerZ;
     private long eventEndAt;
+    private long eventDurationMillis;
     private long nextStartAt;
     private long eventStartAt;
     private int width;
@@ -152,6 +153,7 @@ public final class EventManager {
         this.depth = builder.getDepth();
         this.eventStartAt = System.currentTimeMillis();
         this.eventEndAt = 0L;
+        this.eventDurationMillis = 0L;
         this.totalSpawned = 0;
         this.gifts.clear();
         this.scores.clear();
