@@ -38,20 +38,30 @@ public final class GiantHouseCommand implements CommandExecutor {
             else { eventManager.endEvent(true); send(sender, "event-stopped-by-admin"); }
             return true;
         }
-        if (sub.equals("reload")) { plugin.reloadConfig(); eventManager.reloadSettings(); send(sender, "reload"); return true; }
+        if (sub.equals("reload")) { plugin.reloadConfig(); plugin.updateConfigDefaults(); eventManager.reloadSettings(); send(sender, "reload"); return true; }
         if (sub.equals("info")) {
             if (eventManager.isActive()) {
                 String message = plugin.getConfig().getString("messages.event-running", "Ивент активен.")
                         .replace("{time}", formatTime(eventManager.getTimeLeftSeconds()))
                         .replace("{spawned}", String.valueOf(eventManager.getTotalSpawned()));
                 sender.sendMessage(prefix() + color(message));
-            } else if (eventManager.isBuilding()) sender.sendMessage(prefix() + color("&eДом Великана сейчас строится."));
+                sendEventLocation(sender);
+            } else if (eventManager.isBuilding()) {
+                sender.sendMessage(prefix() + color("&eДом Великана сейчас строится."));
+                sendEventLocation(sender);
+            }
             else sender.sendMessage(prefix() + color("&7Ивент не активен. Следующий запуск: &e" + formatTimestamp(eventManager.getNextStartAt())));
             return true;
         }
         if (sub.equals("give") || sub.equals("take") || sub.equals("set")) { updateBalance(sender, args, sub); return true; }
         send(sender, "command-usage");
         return true;
+    }
+
+    private void sendEventLocation(CommandSender sender) {
+        if (!plugin.getConfig().getBoolean("messages.show-event-coordinates-on-info", true)) return;
+        String location = eventManager.getEventLocationMessage();
+        if (location != null && !location.trim().isEmpty()) sender.sendMessage(location);
     }
 
     private void balance(CommandSender sender, String[] args) {
