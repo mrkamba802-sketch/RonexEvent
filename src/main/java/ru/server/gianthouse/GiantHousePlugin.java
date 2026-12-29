@@ -15,6 +15,7 @@ public final class GiantHousePlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        updateConfigDefaults();
         this.dataStore = new DataStore(this);
         this.eventManager = new EventManager(this, dataStore);
         getServer().getPluginManager().registerEvents(new EventListener(this, eventManager), this);
@@ -34,6 +35,22 @@ public final class GiantHousePlugin extends JavaPlugin {
         if (expansion != null) {
             try { expansion.getClass().getMethod("unregister").invoke(expansion); } catch (Throwable ignored) { }
         }
+    }
+
+    /**
+     * Adds defaults introduced by newer plugin versions without replacing values
+     * already present in the server's config.yml. Also migrates the former
+     * boss.boss-bar boolean to the new top-level boss-bar.enabled option.
+     */
+    public void updateConfigDefaults() {
+        boolean hasNewBossBarSetting = getConfig().contains("boss-bar.enabled", true);
+        boolean hasLegacyBossBarSetting = getConfig().contains("boss.boss-bar", true);
+        boolean legacyBossBarEnabled = getConfig().getBoolean("boss.boss-bar", true);
+        getConfig().options().copyDefaults(true);
+        if (!hasNewBossBarSetting && hasLegacyBossBarSetting) {
+            getConfig().set("boss-bar.enabled", legacyBossBarEnabled);
+        }
+        saveConfig();
     }
 
     private void registerPlaceholderExpansion() {
