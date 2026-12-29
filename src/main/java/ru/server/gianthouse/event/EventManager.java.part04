@@ -113,6 +113,7 @@
         totalSpawned = 0;
         state = State.IDLE;
         eventEndAt = 0L;
+        eventDurationMillis = 0L;
         eventStartAt = 0L;
         saveRecovery();
         deleteRecoveryFile();
@@ -134,7 +135,13 @@
             cancelTask(nametagTask); nametagTask = null;
             startGiftTask();
             startGlowTask();
-            startBossBarTask();
+            if (isBossBarEnabled()) {
+                if (bossBar == null) createEventBossBar();
+                else updateBossBar();
+                startBossBarTask();
+            } else {
+                removeEventBossBar();
+            }
             if (plugin.getConfig().getBoolean("nametag.enabled", true)) startNametagTask();
             else removeNametags();
             if (plugin.getConfig().getBoolean("leader-glow.enabled", true)) updateLeaderGlow();
