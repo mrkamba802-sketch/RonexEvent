@@ -5,4 +5,4 @@ EVENT_DIR="$BASE_DIR/src/main/java/ru/server/gianthouse/event"
 cat "$EVENT_DIR"/EventManager.java.part0* > "$EVENT_DIR/EventManager.java"
 cd "$BASE_DIR"
 mvn clean package
-printf '\nBuilt: target/RonexEvent-1.0.0.jar\n'
+printf '\nBuilt: target/RonexEvent-1.1.0.jar\n'
