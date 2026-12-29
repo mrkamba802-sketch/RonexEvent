@@ -113,6 +113,12 @@
     public long getNextStartAt() { return nextStartAt; }
     public long getTimeLeftSeconds() { return state == State.ACTIVE ? Math.max(0L, (eventEndAt - System.currentTimeMillis()) / 1000L) : 0L; }
 
+    public String getEventLocationMessage() {
+        if (eventWorld == null) return "";
+        String message = plugin.getConfig().getString("messages.event-location", "");
+        return color(plugin.getConfig().getString("messages.prefix", "") + replaceLocationTokens(message));
+    }
+
     public String getLeaderName() {
         int max = 0;
         for (Integer value : scores.values()) if (value != null && value > max) max = value;
@@ -129,15 +135,17 @@
 
     public DataStore getDataStore() { return dataStore; }
 
+    private String replaceLocationTokens(String message) {
+        if (message == null || eventWorld == null) return message == null ? "" : message;
+        return message.replace("{world}", eventWorld.getName())
+                .replace("{x}", String.valueOf(centerX))
+                .replace("{y}", String.valueOf(baseY))
+                .replace("{z}", String.valueOf(centerZ));
+    }
+
     private void broadcastMessage(String key) {
         String message = plugin.getConfig().getString("messages." + key, "");
-        if (eventWorld != null) {
-            message = message.replace("{world}", eventWorld.getName())
-                    .replace("{x}", String.valueOf(centerX))
-                    .replace("{y}", String.valueOf(baseY))
-                    .replace("{z}", String.valueOf(centerZ));
-        }
-        broadcastPlain(message);
+        broadcastPlain(replaceLocationTokens(message));
     }
 
     private void broadcastPlain(String message) {
